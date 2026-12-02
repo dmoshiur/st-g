@@ -5,6 +5,11 @@ on:
   push:
     branches: [main, arena/3f39163b-st-g]
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish the verified Windows server preview as a GitHub prerelease
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -71,3 +76,30 @@ jobs:
             dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
+
+  release:
+    name: Publish verified server prerelease
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release
+    needs: [verify, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ST-G-Server-Preview-windows-x64
+          path: release
+      - name: Verify archive and publish prerelease
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_COMMIT: ${{ github.sha }}
+        run: |
+          sha256sum --check SHA256SUMS.txt
+          gh release create v0.1.0-server-preview.1 \
+            ST-G-Server-Preview-windows-x64.zip SHA256SUMS.txt \
+            --target "$RELEASE_COMMIT" --prerelease \
+            --title "ST-G Local Storage Server — Windows x64 Preview 1" \
+            --notes-file ../packaging/RELEASE-NOTES.md
