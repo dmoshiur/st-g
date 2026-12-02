@@ -21,6 +21,7 @@ interface BlobVariableStatus {
 }
 
 interface BlobConfiguration {
+  provider?: "local-filesystem" | "vercel-private-blob";
   ok: boolean;
   authMode: "token" | "oidc" | "none";
   storeId: string | null;
@@ -85,15 +86,13 @@ interface DeepCheckPayload {
   hint: string | null;
 }
 
-function MissingConfiguration({ names }: { names: string[] }) {
+function MissingConfiguration({ names, local = false }: { names: string[]; local?: boolean }) {
   if (names.length === 0) return null;
   return (
     <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-800 dark:text-red-200" role="alert">
       <p className="font-medium">Missing configuration: {names.join(" + ")}</p>
       <p className="mt-1 text-[13px] leading-5">
-        Connect the private Blob store to this Vercel project (Vercel → Storage → your store → Projects → Connect) so Vercel adds{" "}
-        <code className="font-mono">BLOB_STORE_ID</code> and <code className="font-mono">BLOB_WEBHOOK_PUBLIC_KEY</code>, then redeploy.
-        No filesystem or mock fallback is used.
+        {local ? <>Approve a dedicated private directory in <Link href="/admin/volumes" className="underline">Drives &amp; Volumes</Link>, or explicitly configure the existing legacy storage root on the server. No drive is automatically selected.</> : <>Connect the private Blob store to this Vercel project (Vercel → Storage → your store → Projects → Connect) so Vercel adds <code className="font-mono">BLOB_STORE_ID</code> and <code className="font-mono">BLOB_WEBHOOK_PUBLIC_KEY</code>, then redeploy. No filesystem fallback is used.</>}
       </p>
     </div>
   );
@@ -105,6 +104,7 @@ function MissingConfiguration({ names }: { names: string[] }) {
  * can run a real write → read → delete round-trip against the store.
  */
 function BlobDiagnostics({ health, configuration }: { health: BlobHealth; configuration: BlobConfiguration }) {
+  const local = configuration.provider === "local-filesystem";
   const { toast } = useToast();
   const [deep, setDeep] = useState<DeepCheckPayload | null>(null);
   const [running, setRunning] = useState(false);
@@ -114,10 +114,10 @@ function BlobDiagnostics({ health, configuration }: { health: BlobHealth; config
     try {
       const result = await apiFetch<DeepCheckPayload>("/api/blob/health?deep=true");
       setDeep(result);
-      if (result.status === "healthy") toast("Verbose Blob check passed: write, read and delete all succeeded.", "success");
-      else toast(result.error ?? "The verbose Blob check failed.", "error");
+      if (result.status === "healthy") toast("Storage check passed: write, read and delete all succeeded.", "success");
+      else toast(result.error ?? "The storage check failed.", "error");
     } catch (error) {
-      const { message } = apiErrorOptions(error, "The verbose Blob check could not be run.");
+      const { message } = apiErrorOptions(error, "The storage check could not be run.");
       toast(message, "error");
     } finally {
       setRunning(false);
@@ -131,8 +131,8 @@ function BlobDiagnostics({ health, configuration }: { health: BlobHealth; config
     <div className="card-pad">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="panel-title">Vercel Private Blob</h2>
-          <p className="panel-sub">Authentication, project connection and live store probe.</p>
+          <h2 className="panel-title">{local ? "Local filesystem" : "Vercel Private Blob"}</h2>
+          <p className="panel-sub">{local ? "Approved-root health and a real write/read/delete probe." : "Authentication, project connection and live store probe."}</p>
         </div>
         <div className="flex items-center gap-2">
           <span className={health.reachable ? "badge-success" : "badge-danger"}>
@@ -148,15 +148,15 @@ function BlobDiagnostics({ health, configuration }: { health: BlobHealth; config
       <dl className="mt-4 grid grid-cols-2 gap-3 text-[13px] sm:grid-cols-4">
         <div className="rounded-lg bg-surface-sunken p-3">
           <dt className="text-xs text-ink-muted">Auth mode</dt>
-          <dd className="mt-1 font-semibold text-ink">{configuration.authMode === "none" ? "not configured" : configuration.authMode === "oidc" ? "Vercel OIDC" : "read-write token"}</dd>
+          <dd className="mt-1 font-semibold text-ink">{local ? "OS permissions + signed capabilities" : configuration.authMode === "none" ? "not configured" : configuration.authMode === "oidc" ? "Vercel OIDC" : "read-write token"}</dd>
         </div>
         <div className="rounded-lg bg-surface-sunken p-3">
-          <dt className="text-xs text-ink-muted">Store id</dt>
-          <dd className="mt-1 truncate font-mono text-xs font-semibold text-ink" title={configuration.storeId ?? undefined}>{configuration.storeId ?? "—"}</dd>
+          <dt className="text-xs text-ink-muted">{local ? "Root registry" : "Store id"}</dt>
+          <dd className="mt-1 truncate font-mono text-xs font-semibold text-ink" title={configuration.storeId ?? undefined}>{local ? "Local SQLite" : configuration.storeId ?? "—"}</dd>
         </div>
         <div className="rounded-lg bg-surface-sunken p-3">
           <dt className="text-xs text-ink-muted">Environment</dt>
-          <dd className="mt-1 font-semibold text-ink">{configuration.onVercel ? `Vercel · ${configuration.vercelEnv ?? "unknown"}` : "not Vercel"}</dd>
+          <dd className="mt-1 font-semibold text-ink">{local ? "Self-hosted" : configuration.onVercel ? `Vercel · ${configuration.vercelEnv ?? "unknown"}` : "not Vercel"}</dd>
         </div>
         <div className="rounded-lg bg-surface-sunken p-3">
           <dt className="text-xs text-ink-muted">Checked</dt>
@@ -164,11 +164,11 @@ function BlobDiagnostics({ health, configuration }: { health: BlobHealth; config
         </div>
       </dl>
 
-      {missing.length > 0 && <div className="mt-4"><MissingConfiguration names={missing} /></div>}
+      {missing.length > 0 && <div className="mt-4"><MissingConfiguration names={missing} local={local} /></div>}
 
       {health.error && (
         <div className="mt-4 rounded-md border border-red-500/25 bg-red-500/10 px-3 py-2 text-sm text-red-800 dark:text-red-200" role="alert">
-          <p className="flex items-center gap-2 font-medium"><ShieldAlert className="h-4 w-4" /> Blob probe failed{health.errorCode ? ` · ${health.errorCode}` : ""}</p>
+          <p className="flex items-center gap-2 font-medium"><ShieldAlert className="h-4 w-4" /> Storage probe failed{health.errorCode ? ` · ${health.errorCode}` : ""}</p>
           <p className="mt-1 break-words font-mono text-xs leading-5">{health.error}</p>
           {health.hint && <p className="mt-1 text-[13px] leading-5">{health.hint}</p>}
         </div>
@@ -201,7 +201,7 @@ function BlobDiagnostics({ health, configuration }: { health: BlobHealth; config
                 <td className="font-mono text-xs text-ink">{variable.name}</td>
                 <td>{variable.present ? <span className="badge-success">set</span> : <span className={variable.required ? "badge-danger" : "badge-neutral"}>missing</span>}</td>
                 <td className="text-ink-muted">{variable.required ? "yes" : variable.role === "webhook-verification" ? "for browser uploads" : "no"}</td>
-                <td className="text-ink-muted">{variable.source === "runtime-request-header" ? "Vercel runtime (per request)" : "Vercel project / .env.local"}</td>
+                <td className="text-ink-muted">{variable.source === "runtime-request-header" ? "Vercel runtime (per request)" : local ? "Local server configuration" : "Vercel project / .env.local"}</td>
               </tr>
             ))}
           </tbody>
@@ -252,6 +252,7 @@ export default function StoragePage() {
     );
   }
 
+  const local = storage.data.configuration.provider === "local-filesystem";
   const stats = storage.data.stats;
   const avg = stats.activeFileCount > 0 ? stats.activeStorageBytes / stats.activeFileCount : 0;
 
@@ -259,14 +260,14 @@ export default function StoragePage() {
     <div className="space-y-6">
       <div>
         <h1 className="page-title">Storage</h1>
-        <p className="page-sub">Usage, growth, and largest documents across the private Blob store.</p>
+        <p className="page-sub">Application metadata usage and largest documents. Physical drive capacity is reported separately in Drives &amp; Volumes.</p>
       </div>
       <div className="card-pad">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="panel-title">Storage overview</h2>
           {storage.data.blob.reachable
-            ? <span className="badge-success">Blob store connected · {storage.data.blob.latencyMs} ms</span>
-            : <span className="badge-danger">Blob store not reachable{storage.data.blob.errorCode ? ` · ${storage.data.blob.errorCode}` : ""}</span>}
+            ? <span className="badge-success">{local ? "Local storage connected" : "Blob store connected"} · {storage.data.blob.latencyMs} ms</span>
+            : <span className="badge-danger">{local ? "Local storage unavailable" : "Blob store not reachable"}{storage.data.blob.errorCode ? ` · ${storage.data.blob.errorCode}` : ""}</span>}
         </div>
         <p className="tnum mt-3 text-3xl font-semibold tracking-tight text-ink">
           {formatBytes(stats.totalStorageBytes)} <span className="text-base font-normal text-ink-muted">/ {formatBytes(stats.storageLimitBytes)}</span>

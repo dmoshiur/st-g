@@ -1,3 +1,16 @@
+> **Local backend addition:** `STORAGE_BACKEND=local` runs the existing API with
+> local SQLite and an explicitly approved filesystem root. Authentication,
+> scopes, envelopes and init/PUT/complete are preserved. Local signed URLs point
+> to `/api/storage/object?token=…`; PUT is streamed and exact-size bounded, GET
+> checks live file status and supports ranges (including 416). `/api/blob/upload`
+> remains the legacy Blob SDK callback; local dashboard clients use the
+> `uploadUrl` from init instead. No cloud data is automatically migrated.
+> This is still the shared staff library, **not an isolated customer API**.
+> See [local setup and compatibility/security limits](docs/SELF-HOSTED.md).
+> Provider fields now identify the selected backend; old `blob*` field names
+> remain where practical for compatibility. Public health is liveness, not a
+> guarantee that a drive is writable. Node.js 22+ is required for this checkpoint.
+
 # Storage Gateway API
 
 All JSON responses use this shape:
@@ -263,3 +276,37 @@ Login, password reset, user management, uploads, and API-key operations are rate
 ## Retention and cron
 
 `GET /api/cron/cleanup` requires `Authorization: Bearer <CRON_SECRET>` and is scheduled daily by `vercel.json`. It uses Turso locking, per-file failure isolation, private Blob deletion, and audit records. Administrators may call `POST /api/cleanup` for a manual run; the cron secret is never exposed to the browser.
+
+
+## Local storage volume management (development control plane)
+
+These routes are **not** customer API routes and must be denied at public tunnel
+ingress. They do not replace the planned authenticated native management IPC.
+
+- `GET /api/volumes`: administrator session required. Real OS volume metrics,
+  persisted approved roots, directory/volume identity status, default target,
+  root quotas and explicitly labelled metadata counts. Unknown capacity stays
+  null; no recursive scan of unapproved directories is performed.
+- `POST /api/volumes`: administrator session, same-origin request and the
+  `X-STG-Management-Token` header matching the server's
+  `STG_LOCAL_MANAGEMENT_TOKEN` (32+ random characters) are all mandatory.
+  Body: `{ path, volumeId, label, quotaBytes, confirmApproval: true,
+  adoptLegacy?: boolean }`. The directory must already exist and be empty,
+  canonical, non-overlapping and outside application/credential directories.
+  Explicit legacy adoption only accepts the configured original root.
+- `PATCH /api/volumes/:id`: same grants as approval. Body may set `enabled`,
+  positive integer `quotaBytes`, or `isDefault: true`. Disabled roots remain
+  readable; the default must be changed before disabling its writes. No root
+  deletion or implicit file relocation is performed.
+
+Approvals/policy changes are audited transactionally. An upload's root is bound
+before bytes arrive and retained across default changes/restarts. Every access
+to a registered root checks persisted directory and observed volume identity.
+Errors include `LOCAL_MANAGEMENT_DISABLED` (503), `LOCAL_MANAGEMENT_DENIED` (403),
+`OVERLAPPING_ROOT` / `ROOT_NOT_EMPTY` / `VOLUME_IDENTITY_MISMATCH` (409 during
+approval), and identity/unavailable errors (503 during storage access).
+
+Windows discovery currently uses a fixed PowerShell/CIM query and volume GUIDs;
+Linux development identities are explicitly not hardware GUIDs. No runtime fake
+drive inventory is used. Native Rust drive and remapping behavior still needs
+implementation and Windows acceptance testing.

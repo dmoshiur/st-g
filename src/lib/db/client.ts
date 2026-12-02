@@ -2,6 +2,7 @@ import "server-only";
 
 import { createClient, type Client, type InValue, type ResultSet, type Transaction } from "@libsql/client";
 import { ApiError } from "@/lib/api/errors";
+import { databaseConfiguration, prepareDatabaseDirectory } from "../../../scripts/local-config.mjs";
 
 /**
  * Turso (libSQL) data client.
@@ -54,19 +55,20 @@ const JSON_COLUMNS = new Set(["details", "value", "last_summary"]);
 const BOOLEAN_COLUMNS = new Set(["disabled", "is_favorite", "auto_delete_enabled", "enabled", "read"]);
 
 let client: Client | undefined;
-
-function configuration(): { url: string; authToken?: string } {
-  const url = process.env.TURSO_DATABASE_URL?.trim() || process.env.DATABASE_URL?.trim();
-  if (!url) {
-    throw new ApiError(503, "DATABASE_NOT_CONFIGURED", "Turso is not configured. Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN and run npm run db:migrate.");
-  }
-  const authToken = process.env.TURSO_AUTH_TOKEN?.trim();
-  return authToken ? { url, authToken } : { url };
-}
+let initialized: Promise<void> | undefined;
 
 export function getDb(): Client {
   if (!client) {
-    client = createClient(configuration());
+    const config = databaseConfiguration();
+    prepareDatabaseDirectory(config);
+    client = createClient({ ...config, intMode: "number" });
+    const database = client;
+    initialized = (async () => {
+      await database.execute("PRAGMA foreign_keys = ON");
+      if (config.url.startsWith("file:")) await database.execute("PRAGMA busy_timeout = 5000");
+    })();
+    // query()/withTransaction() await and report initialization failures.
+    void initialized.catch(() => undefined);
   }
   return client;
 }
@@ -154,13 +156,15 @@ function mapDbError(error: unknown): unknown {
   if (constraint && (/UNIQUE constraint/i.test(message) || rawCode === 2067 || rawCode === 1555)) {
     return new ApiError(409, "RESOURCE_CONFLICT", "The requested resource already exists.");
   }
-  console.error(JSON.stringify({ level: "error", message: "Turso query failed", error: message }));
+  console.error(JSON.stringify({ level: "error", message: "Database query failed", error: message }));
   return new ApiError(503, "DATABASE_UNAVAILABLE", "The database is temporarily unavailable. Please retry shortly.");
 }
 
 export async function query<T extends QueryResultRow = QueryResultRow>(text: string, values: unknown[] = []): Promise<QueryResult<T>> {
   try {
-    const result = await getDb().execute({ sql: translatePlaceholders(text), args: values.map(toBindValue) });
+    const database = getDb();
+    await initialized;
+    const result = await database.execute({ sql: translatePlaceholders(text), args: values.map(toBindValue) });
     return toQueryResult<T>(result);
   } catch (error) {
     throw mapDbError(error);
@@ -173,7 +177,9 @@ export async function withTransaction<T>(callback: (client: DbClient) => Promise
     // "write" takes the database-level write lock up front, which gives the
     // same serialized guarantees PostgreSQL provided with `FOR UPDATE` and
     // advisory locks inside the callback.
-    transaction = await getDb().transaction("write");
+    const database = getDb();
+    await initialized;
+    transaction = await database.transaction("write");
     const wrapped: DbClient = {
       async query<R extends QueryResultRow = QueryResultRow>(text: string, values: unknown[] = []): Promise<QueryResult<R>> {
         const result = await transaction!.execute({ sql: translatePlaceholders(text), args: values.map(toBindValue) });
@@ -187,7 +193,7 @@ export async function withTransaction<T>(callback: (client: DbClient) => Promise
     await transaction?.rollback().catch(() => undefined);
     if (error instanceof ApiError) throw error;
     const message = error instanceof Error ? error.message : "Database transaction failed.";
-    console.error(JSON.stringify({ level: "error", message: "Turso transaction failed", error: message }));
+    console.error(JSON.stringify({ level: "error", message: "Database transaction failed", error: message }));
     throw new ApiError(503, "DATABASE_UNAVAILABLE", "The database transaction could not be completed.");
   }
 }

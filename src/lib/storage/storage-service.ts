@@ -9,7 +9,7 @@ export interface ObjectMetadata {
 }
 
 export interface UploadObjectInput {
-  /** Blob pathname, e.g. `pdfs/2026/09/<uuid>.pdf`. UUID-based, never user input. */
+  /** Provider-neutral object key, e.g. `pdfs/2026/09/<uuid>.pdf`. UUID-based, never user input. */
   pathname: string;
   body: Uint8Array | ReadableStream | Blob;
   contentType: string;
@@ -18,7 +18,7 @@ export interface UploadObjectInput {
 }
 
 export interface UploadObjectResult {
-  /** Canonical private Blob URL (server-only, never expose to browsers). */
+  /** Server-only provider locator; local adapters return a non-public local: locator. */
   url: string;
   pathname: string;
 }
@@ -37,7 +37,7 @@ export interface SignedUploadOptions {
   metadata: Record<string, string>;
 }
 
-/** Result of a lightweight store connectivity probe (never throws). */
+/** Store health result. Expected provider failures are reported rather than thrown. */
 export interface StorageHealth {
   reachable: boolean;
   /** False when required environment configuration is absent. */
@@ -95,7 +95,7 @@ export interface StorageDeepCheck {
 
 /**
  * Provider boundary for all object-store access.
- * Vercel Private Blob is the only implementation (`vercel-blob.ts`).
+ * Implementations: approved local filesystem and legacy Vercel Private Blob.
  */
 export interface StorageStream {
   stream: ReadableStream<Uint8Array>;

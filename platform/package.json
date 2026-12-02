@@ -1,0 +1,14 @@
+{
+  "name": "@st-g/local-storage-core",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Portable local filesystem adapter used by the existing ST-G server; native Windows service implementation is pending.",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint src tests --max-warnings=0",
+    "test": "vitest run --config vitest.config.ts"
+  }
+}

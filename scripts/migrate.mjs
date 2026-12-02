@@ -3,16 +3,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes, scryptSync } from "node:crypto";
 import { createClient } from "@libsql/client";
+import { databaseConfiguration, prepareDatabaseDirectory } from "./local-config.mjs";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const url = process.env.TURSO_DATABASE_URL?.trim()
-  || process.env.DIRECT_DATABASE_URL?.trim()
-  || process.env.DATABASE_URL?.trim();
-if (!url) {
-  console.error("TURSO_DATABASE_URL is required. Copy .env.example and configure Turso first.");
-  process.exit(1);
-}
-const authToken = process.env.TURSO_AUTH_TOKEN?.trim() || process.env.DIRECT_DATABASE_AUTH_TOKEN?.trim() || undefined;
+const config = databaseConfiguration();
+prepareDatabaseDirectory(config);
 
 const email = process.env.INITIAL_ADMIN_EMAIL?.trim().toLowerCase();
 const password = process.env.INITIAL_ADMIN_PASSWORD;
@@ -64,9 +59,14 @@ function splitStatements(sql) {
     .filter((statement) => statement.replace(/\n/g, " ").trim().length > 0);
 }
 
-const db = createClient(authToken ? { url, authToken } : { url });
+const db = createClient(config);
 let transaction;
 try {
+  await db.execute("PRAGMA foreign_keys = ON");
+  if (config.url.startsWith("file:")) {
+    await db.execute("PRAGMA journal_mode = WAL");
+    await db.execute("PRAGMA busy_timeout = 5000");
+  }
   // SQLite serializes writers, so a single write transaction replaces the
   // PostgreSQL advisory lock previously used to make runs concurrency-safe.
   transaction = await db.transaction("write");

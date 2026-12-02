@@ -10,6 +10,7 @@ import { createUploadingFile, findActiveFileByContentHash, markUploadFailed, ser
 import { getStorageStats } from "@/lib/db/stats";
 import { defaultRetention } from "@/lib/retention";
 import { getStorageService } from "@/lib/storage";
+import { storageBackend } from "@/lib/storage/local-filesystem";
 import { toServiceFailure } from "@/lib/api/failures";
 import { ApiError } from "@/lib/api/errors";
 
@@ -80,7 +81,7 @@ export async function POST(request: Request) {
       // and sends directToStorage: true, which skips this extra Vercel API
       // roundtrip entirely — one fewer network call that could stall init.
       let uploadUrl: string | null = null;
-      if (!input.directToStorage) {
+      if (!input.directToStorage || storageBackend() === "local") {
         uploadUrl = await getStorageService().getSignedUploadUrl(file.storagePath, {
           expiresInSeconds,
           contentType: document.mimeType,

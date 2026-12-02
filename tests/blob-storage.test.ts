@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
+import { lookup } from "node:dns";
+import { Agent, getGlobalDispatcher, setGlobalDispatcher } from "undici";
 import { VercelBlobStorageService } from "@/lib/storage/vercel-blob";
 import { readBlobStoreConfig } from "@/lib/env";
 import { createBlobEmulator } from "./helpers/blob-emulator.mjs";
@@ -45,16 +46,12 @@ function clearVercelRequestContext() {
   delete (globalThis as unknown as Record<symbol, unknown>)[REQUEST_CONTEXT];
 }
 
-/** The SDK only accepts object URLs on *.blob.vercel-storage.com. */
-function objectHostIsLocal(): boolean {
-  try {
-    return readFileSync("/etc/hosts", "utf8").includes(`${OBJECT_HOST}`);
-  } catch {
-    return false;
-  }
-}
-
-const objectHostMapped = objectHostIsLocal();
+// Test-only DNS routing: retain the SDK's required Blob hostname while all
+// object bytes travel over real HTTP to the local emulator. No /etc/hosts edits.
+const originalDispatcher = getGlobalDispatcher();
+const localDispatcher = new Agent({ connect: { lookup(host, options, callback) {
+  lookup(host === OBJECT_HOST ? "127.0.0.1" : host, options, callback);
+} } });
 
 const PDF_BYTES = Buffer.from(
   "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n" +
@@ -69,6 +66,7 @@ let emulator: Awaited<ReturnType<typeof createBlobEmulator>>;
 const storage = new VercelBlobStorageService();
 
 beforeAll(async () => {
+  setGlobalDispatcher(localDispatcher);
   emulator = await createBlobEmulator({ storeId: STORE_ID, hostName: OBJECT_HOST });
   process.env.VERCEL_BLOB_API_URL = emulator.apiUrl;
   process.env.VERCEL_BLOB_RETRIES = "0";
@@ -83,6 +81,8 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await emulator.close();
+  setGlobalDispatcher(originalDispatcher);
+  await localDispatcher.close();
   for (const name of ENV_NAMES) {
     const value = originalEnv[name];
     if (value === undefined) delete process.env[name];
@@ -147,7 +147,7 @@ describe("Vercel Blob adapter — real SDK request flow", () => {
     expect(metadata.contentType).toBe("application/pdf");
   });
 
-  it.runIf(objectHostMapped)("downloads the full object and a byte range through the private read path", async () => {
+  it("downloads the full object and a byte range through the private read path", async () => {
     const pathname = "pdfs/2026/09/probe-download.pdf";
     emulator.seed(pathname, PDF_BYTES);
 
@@ -165,7 +165,7 @@ describe("Vercel Blob adapter — real SDK request flow", () => {
     expect(Buffer.from(await new Response(suffix.stream).arrayBuffer()).toString("utf8")).toBe("%%EOF\n");
   });
 
-  it.runIf(objectHostMapped)("copies and deletes objects, and deletion is idempotent", async () => {
+  it("copies and deletes objects, and deletion is idempotent", async () => {
     const source = "pdfs/2026/09/probe-copy-source.pdf";
     const destination = "pdfs/2026/09/probe-copy-destination.pdf";
     emulator.seed(source, PDF_BYTES);

@@ -5,7 +5,7 @@ import { enforceRateLimit } from "@/lib/security/rate-limit";
 import { getStorageStats } from "@/lib/db/stats";
 import { getApiRequestTotals } from "@/lib/db/api-metrics";
 import { getStorageService } from "@/lib/storage/index";
-import { describeBlobStoreConfiguration } from "@/lib/env";
+import { describeStorageConfiguration, storageProviderName } from "@/lib/storage";
 import type { StorageHealth } from "@/lib/storage/storage-service";
 import { toServiceFailure } from "@/lib/api/failures";
 import { logger } from "@/lib/logging/logger";
@@ -64,12 +64,13 @@ export async function GET(request: Request) {
     }
     return success(
       {
+        provider: storageProviderName(),
         stats,
         blob,
         // Names-and-booleans-only view of the Blob environment so the dashboard
         // can show exactly which variable is missing instead of a generic
         // "unavailable" message. No credential values are ever serialized.
-        configuration: describeBlobStoreConfiguration(),
+        configuration: await describeStorageConfiguration(),
         apiRequests,
       },
       requestId,

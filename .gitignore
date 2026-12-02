@@ -36,3 +36,17 @@ fastapi/**/__pycache__/
 fastapi/.venv/
 *.py[cod]
 local.db*
+
+# local platform artifacts and customer data (never commit)
+/platform/node_modules/
+/platform/dist/
+/platform/coverage/
+/stg-data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite-journal
+storage-signing.key
+
+# Portable release output
+/dist/

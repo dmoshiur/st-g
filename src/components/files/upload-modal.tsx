@@ -50,6 +50,9 @@ const WATCHDOG_POLL_MS = 5_000;
 const BLOB_API_PATTERN = /vercel\.com|blob\.vercel-storage\.com/;
 
 async function sha256Hex(file: File): Promise<string> {
+  // Optional browser duplicate hint must not buffer large uploads. The engine
+  // computes the authoritative digest incrementally while receiving bytes.
+  if (file.size > 8 * 1024 * 1024) throw new Error("Skip large-file browser hashing.");
   const buffer = await file.arrayBuffer();
   const digest = await crypto.subtle.digest("SHA-256", buffer);
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -71,6 +74,39 @@ function uploadErrorMessage(error: unknown): string {
     return "The direct upload to Vercel Blob was blocked by the browser or network. Ensure connect-src allows https://vercel.com in the Content-Security-Policy and that vercel.com is reachable.";
   }
   return raw || "Upload failed.";
+}
+
+/** Native browser streaming transport with real progress and cancellation. */
+function uploadLocalGuarded(url: string, file: File, controller: AbortController, onProgress: (value: number) => void): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (controller.signal.aborted) { reject(new DOMException("Upload cancelled", "AbortError")); return; }
+    const xhr = new XMLHttpRequest();
+    const abort = () => xhr.abort();
+    let lastActivity = Date.now();
+    const watchdog = window.setInterval(() => {
+      if (Date.now() - lastActivity > UPLOAD_STALL_MS) xhr.abort();
+    }, WATCHDOG_POLL_MS);
+    const cleanup = () => { clearInterval(watchdog); controller.signal.removeEventListener("abort", abort); };
+    xhr.open("PUT", url);
+    xhr.timeout = UPLOAD_HARD_TIMEOUT_MS;
+    xhr.setRequestHeader("Content-Type", file.type || "application/pdf");
+    xhr.upload.onprogress = (event) => {
+      lastActivity = Date.now();
+      if (event.lengthComputable) onProgress(Math.round(event.loaded / event.total * 100));
+    };
+    xhr.onload = () => {
+      cleanup();
+      if (xhr.status >= 200 && xhr.status < 300) { resolve(); return; }
+      let message = `Local upload failed (HTTP ${xhr.status}).`;
+      try { message = JSON.parse(xhr.responseText).error?.message || message; } catch { /* Non-JSON proxy response. */ }
+      reject(new Error(message));
+    };
+    xhr.onerror = () => { cleanup(); reject(new Error("Local storage connection failed.")); };
+    xhr.ontimeout = () => { cleanup(); reject(new Error("Upload timed out. Please retry.")); };
+    xhr.onabort = () => { cleanup(); reject(new Error(controller.signal.aborted ? "Upload cancelled." : "Upload stalled. Please retry.")); };
+    controller.signal.addEventListener("abort", abort, { once: true });
+    xhr.send(file);
+  });
 }
 
 interface GuardedUploadParams {
@@ -224,6 +260,7 @@ export function UploadModal({ onClose }: { onClose: () => void }) {
       const init = await apiFetch<{
         file: SerializedFile;
         pathname: string;
+        uploadUrl?: string | null;
         duplicateOf: { id: string; originalName: string } | null;
       }>("/api/files/upload/init", {
         method: "POST",
@@ -241,16 +278,18 @@ export function UploadModal({ onClose }: { onClose: () => void }) {
       if (controller.signal.aborted) return;
       patch(item.key, { status: "uploading", progress: 0, duplicateOf: init.duplicateOf, fileId: init.file.id });
 
-      // Direct browser-to-Blob upload, guarded so it can never hang at 0%.
-      await uploadPresignedGuarded({
-        file: item.file,
-        pathname: init.pathname,
-        clientPayload: JSON.stringify({ fileId: init.file.id, originalName: item.file.name }),
-        controller,
-        onProgress: (percentage) => {
-          patch(item.key, { progress: percentage });
-        },
-      });
+      if (init.uploadUrl) {
+        await uploadLocalGuarded(init.uploadUrl, item.file, controller, (progress) => patch(item.key, { progress }));
+      } else {
+        // Preserve the existing direct-to-Blob transport for cloud deployments.
+        await uploadPresignedGuarded({
+          file: item.file,
+          pathname: init.pathname,
+          clientPayload: JSON.stringify({ fileId: init.file.id, originalName: item.file.name }),
+          controller,
+          onProgress: (percentage) => patch(item.key, { progress: percentage }),
+        });
+      }
 
       if (controller.signal.aborted) return;
       patch(item.key, { status: "finalizing", progress: 100, contentHash });

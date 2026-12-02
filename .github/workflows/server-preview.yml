@@ -1,0 +1,105 @@
+name: Verify and package server preview
+
+on:
+  pull_request:
+  push:
+    branches: [main, arena/3f39163b-st-g]
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish the verified Windows server preview as a GitHub prerelease
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Linux regression suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.3
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run platform:typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run platform:build
+      - run: npm run build
+        env:
+          STG_BUILD_STANDALONE: '1'
+          NEXT_TELEMETRY_DISABLED: '1'
+      - run: node scripts/package-server.mjs
+      - run: node scripts/smoke-server.mjs dist/ST-G-Server-Preview-linux-x64
+
+  windows:
+    name: Windows portable server build and smoke test
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.3
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Validate PowerShell launcher syntax
+        shell: pwsh
+        run: |
+          $tokens = $null; $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$pwd/packaging/windows/Start-ST-G.ps1", [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count) { throw ($errors | Out-String) }
+      - run: npm run build
+        env:
+          STG_BUILD_STANDALONE: '1'
+          NEXT_TELEMETRY_DISABLED: '1'
+      - run: node scripts/package-server.mjs
+      - name: Actual packaged Windows HTTP and volume smoke test
+        run: node scripts/smoke-server.mjs dist/ST-G-Server-Preview-win32-x64
+      - name: Archive tested server and compute checksum
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist/ST-G-Server-Preview-win32-x64 -DestinationPath dist/ST-G-Server-Preview-windows-x64.zip
+          $hash = (Get-FileHash dist/ST-G-Server-Preview-windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  ST-G-Server-Preview-windows-x64.zip" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ST-G-Server-Preview-windows-x64
+          path: |
+            dist/ST-G-Server-Preview-windows-x64.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish verified server prerelease
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release
+    needs: [verify, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ST-G-Server-Preview-windows-x64
+          path: release
+      - name: Verify archive and publish prerelease
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_COMMIT: ${{ github.sha }}
+        run: |
+          sha256sum --check SHA256SUMS.txt
+          gh release create v0.1.0-server-preview.1 \
+            ST-G-Server-Preview-windows-x64.zip SHA256SUMS.txt \
+            --target "$RELEASE_COMMIT" --prerelease \
+            --title "ST-G Local Storage Server — Windows x64 Preview 1" \
+            --notes-file ../packaging/RELEASE-NOTES.md

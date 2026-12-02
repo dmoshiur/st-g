@@ -17,6 +17,7 @@ import {
 import { toServiceFailure } from "@/lib/api/failures";
 import { writeAuditLogSafely, auditActorFrom } from "@/lib/db/audit";
 import { getStorageService } from "@/lib/storage";
+import { storageBackend } from "@/lib/storage/local-filesystem";
 import { emitWebhookEvent } from "@/lib/webhooks/dispatch";
 import { assertValidatedBlobDocument } from "@/lib/validation/documents";
 
@@ -67,7 +68,9 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     if (file.uploadKey) {
       try { await storage.delete(file.uploadKey); } catch { /* safe, retryable staging cleanup */ }
     }
-    const contentHash = body?.contentHash ?? file.contentHash;
+    // Local PUT computes the authoritative digest incrementally; never replace
+    // it with a client hint. Keep legacy Blob duplicate-hint behavior intact.
+    const contentHash = storageBackend() === "local" ? file.contentHash : body?.contentHash ?? file.contentHash;
     let active;
     try {
       if (contentHash) await attachBlobIdentity(id, { contentHash });
