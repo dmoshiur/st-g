@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { apiRoute } from "@/lib/api/route";
 import { bridgePreflightResponse, withBridgeCors } from "@/lib/bridge/upload";
 import { readBlobStoreConfig } from "@/lib/env";
+import { storageBackend } from "@/lib/storage/local-filesystem";
 
 import { enforceRateLimit } from "@/lib/security/rate-limit";
 import { getClientIp } from "@/lib/security/request-auth";
@@ -17,6 +18,7 @@ export const dynamic = "force-dynamic";
  * production store as unconfigured.
  */
 function blobConfiguration(): { blobConfigured: boolean; blobAuthMode: "token" | "oidc" | "none"; missingBlobConfig: string[] } {
+  if (storageBackend() === "local") return { blobConfigured: false, blobAuthMode: "none", missingBlobConfig: [] };
   const config = readBlobStoreConfig();
   return { blobConfigured: config.ok, blobAuthMode: config.authMode, missingBlobConfig: config.missing };
 }
@@ -38,6 +40,7 @@ export async function GET(request: Request) {
         mode: "embedded",
         version: appVersion,
         auth: "bearer|dual-token",
+        storageProvider: storageBackend() === "local" ? "local-filesystem" : "vercel-private-blob",
         ...blobConfiguration(),
       },
       { status: 200, headers: { "X-Request-Id": requestId, "Cache-Control": "no-store" } },

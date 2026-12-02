@@ -23,6 +23,8 @@ function actorLabel(log: SerializedAuditLog): string {
 function describe(log: SerializedAuditLog): string {
   const file = log.fileName ? ` “${log.fileName}”` : "";
   const map: Record<AuditAction, string> = {
+    STORAGE_ROOT_APPROVED: "approved a storage root",
+    STORAGE_ROOT_UPDATED: "updated storage root policy",
     LOGIN: "signed in",
     LOGOUT: "signed out",
     LOGIN_FAILED: "failed to sign in",

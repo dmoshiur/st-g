@@ -5,7 +5,7 @@ import { z } from "zod";
 import { requireAdminRequest } from "@/lib/security/request-auth";
 import { enforceRateLimit } from "@/lib/security/rate-limit";
 import { getStorageService } from "@/lib/storage";
-import { describeBlobStoreConfiguration } from "@/lib/env";
+import { describeStorageConfiguration, storageProviderName } from "@/lib/storage";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -41,7 +41,7 @@ export async function GET(request: Request) {
       healthQuerySchema,
     );
 
-    const configuration = describeBlobStoreConfiguration();
+    const configuration = await describeStorageConfiguration();
     const storage = getStorageService();
 
     if (query.deep === "false") {
@@ -49,7 +49,7 @@ export async function GET(request: Request) {
       const health = await storage.healthCheck();
       return success(
         {
-          provider: "vercel-private-blob",
+          provider: storageProviderName(),
           status: health.reachable ? "healthy" : "degraded",
           checkedAt: health.checkedAt,
           configuration,
@@ -75,7 +75,7 @@ export async function GET(request: Request) {
     const health = await storage.deepHealthCheck();
     return success(
       {
-        provider: "vercel-private-blob",
+        provider: storageProviderName(),
         status: health.reachable ? "healthy" : "degraded",
         checkedAt: health.checkedAt,
         configuration,

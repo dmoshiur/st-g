@@ -16,6 +16,7 @@ import {
   Users,
   Warehouse,
   Hourglass,
+  HardDrive,
   CircleUserRound,
   type LucideIcon,
 } from "lucide-react";
@@ -61,6 +62,7 @@ export const NAV: NavSection[] = [
   {
     title: "System",
     items: [
+      { href: "/admin/volumes", label: "Drives & Volumes", icon: HardDrive, roles: ["admin"] },
       { href: "/admin/storage", label: "Storage", icon: Warehouse, shortcut: "G S" },
       { href: "/admin/retention", label: "Retention", icon: Hourglass },
       { href: "/admin/notifications", label: "Notifications", icon: Bell },
@@ -85,6 +87,7 @@ const LABELS: Record<string, string> = {
   activity: "Activity",
   audit: "Audit Logs",
   storage: "Storage",
+  volumes: "Drives & Volumes",
   retention: "Retention",
   notifications: "Notifications",
   security: "Security",

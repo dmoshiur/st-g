@@ -1,6 +1,15 @@
-# AM Storage Company — first-party Storage Gateway
+# ST-G — self-hosted storage foundation
 
-AM Storage Company is a private PDF management system. It is a single Next.js application with a real server-side backend:
+ST-G is being transformed from the AM Storage Company PDF gateway into a
+Windows-first self-hosted storage platform. **The Windows desktop/service product
+is not complete.** This checkpoint adds working local SQLite and filesystem
+storage, persisted multi-root approvals, and live drive-management controls to
+the existing authenticated application, not a mock desktop UI.
+
+- [Local installation, operation, backup and recovery](docs/SELF-HOSTED.md)
+- [Repository audit, target architecture and explicit phase status](docs/SELF-HOSTED-ARCHITECTURE.md)
+
+The current runtime remains a Next.js application with a real server-side backend:
 
 ```text
 Admin browser / trusted API client
@@ -9,38 +18,65 @@ Admin browser / trusted API client
       Next.js Server and API routes
           │              │
           ▼              ▼
-     Turso (libSQL)  Vercel Private Blob
-   metadata/auth       PDF bytes only
+    Local SQLite     Approved filesystem root
+    metadata/auth    private PDF bytes
+
+    (Legacy Turso + Vercel Blob remain explicitly selectable.)
 ```
 
 There is no external identity provider and no client-side database SDK. Authentication, authorization, metadata, API keys, sessions, audit records, retention state, notifications, and settings are implemented in this repository.
 
-## Production properties
+## Preserved application features
 
-- Email/password authentication backed by Turso (libSQL/SQLite).
+- Email/password authentication backed by SQLite (local by default; optional Turso/libSQL URL).
 - Passwords are hashed with Node.js `scrypt`; plaintext passwords are never stored.
 - Random opaque session tokens are hashed before storage and sent only in secure, HTTP-only, SameSite cookies.
 - Session expiry, logout, revocation, disabled accounts, password reset, and password change are server-side operations.
 - Roles are `admin`, `editor`, and `viewer`, enforced in every protected route.
 - `/admin/users` lets administrators create accounts, assign roles, disable/enable accounts, reset passwords, revoke sessions, delete accounts, and inspect activity.
-- Turso stores metadata only. Actual document bytes are stored only in a private Vercel Blob store.
+- `/admin/volumes` reports live OS volume metrics and persists explicit storage approvals, default upload target and read-only policy. Changes require an admin session plus a separate operator token. Windows inventory uses CIM; Rust-native operations remain pending.
+- SQLite stores metadata, not file contents. Bytes live in an explicitly approved local root or the selected legacy private Blob backend.
 - The browser never receives a permanent document URL. Preview and download are authenticated server streams; temporary signed Blob URLs are minted only for controlled upload/download operations.
 - Upload completion verifies file type, size, object metadata, and lifecycle state before a record becomes active.
 - Files support search, filters, metadata edits, favorites, Trash, restore, permanent deletion, retention, and automatic cleanup.
 - `/api/v1/*` supports bearer API keys, scopes, rate limiting, request IDs, structured errors, and audit logging. Raw API secrets are returned once and only SHA-256 digests are stored.
-- Vercel Cron runs the retention and cleanup worker. A single-row cleanup lock inside a libSQL write transaction prevents overlapping cleanup runs.
+- Existing manual/cron retention cleanup is preserved with a transactional single-row lock. Self-hosted automatic scheduling is pending; Vercel Cron only runs in the legacy Vercel deployment.
 - No demo records or in-memory backend is used by application routes.
 
-## Quick start
+## Local quick start
 
-Requirements: Node.js 20.9+, a Turso database (or any libSQL/SQLite URL), and a private Vercel Blob store.
+Requirements: Node.js 22+, an existing dedicated NTFS/ext4 storage directory,
+and a private persistent application-data directory. No cloud credentials are
+required. **Use one writer process and trusted-local-user ACLs. Customer tenancy,
+Windows service/autostart, Tauri and managed tunnels are pending.**
+
+```bash
+npm ci
+cp .env.example .env.local
+# Edit .env.local: STORAGE_BACKEND=local, absolute STG_DATA_DIR,
+# and explicitly approved STG_APPROVED_STORAGE_ROOT (directory must exist).
+# Set INITIAL_ADMIN_EMAIL and a unique INITIAL_ADMIN_PASSWORD (12+ characters).
+npm run db:migrate
+# Remove bootstrap password variables after setup.
+npm run dev:local
+```
+
+Open `http://localhost:3000/admin/login`. Scripts load `.env.local` for migrations
+and backups; the server loads it through Next.js. See [the local guide](docs/SELF-HOSTED.md)
+for PowerShell setup, limits, security constraints, production TLS, and recovery.
+Backend configuration changes do not copy existing cloud data.
+
+## Legacy Vercel deployment
+
+Use `STORAGE_BACKEND=vercel` with a Turso database (or compatible libSQL URL)
+and private Vercel Blob store. The existing cloud flow is retained:
 
 **Blob authentication.** Newly connected Blob stores authenticate with Vercel OIDC: connecting the store to the project adds `BLOB_STORE_ID` and `BLOB_WEBHOOK_PUBLIC_KEY`, and the runtime delivers a short-lived OIDC token on every request. Nothing else needs to be stored, and `VERCEL_OIDC_TOKEN` must never be created by hand. If the connected store still issues long-lived credentials, `BLOB_READ_WRITE_TOKEN` also works and takes precedence. Verify the wiring with `GET /api/blob/health` (add `?deep=true` for a put/head/get/delete round trip); it reports the exact missing variable and the real Blob error code instead of a generic message. See [docs/VERCEL-BLOB.md](docs/VERCEL-BLOB.md) for dashboard/CLI checks and the production PDF verification script.
 
 ```bash
 npm install
 cp .env.example .env.local
-# Configure TURSO_DATABASE_URL / TURSO_AUTH_TOKEN in .env.local
+# Set STORAGE_BACKEND=vercel and configure TURSO_DATABASE_URL / TURSO_AUTH_TOKEN in .env.local
 # Blob: create a private Vercel Blob store and connect it to the project,
 # or set BLOB_READ_WRITE_TOKEN / pull OIDC credentials with `vercel env pull`
 npm run db:migrate
@@ -55,10 +91,15 @@ Open `http://localhost:3000/admin/login` and sign in with the created administra
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `TURSO_DATABASE_URL` | yes | Turso/libSQL connection string (`libsql://…` for Turso Cloud, `file:…` for local) used by the application |
-| `TURSO_AUTH_TOKEN` | yes* | Turso database auth token (*not required for local `file:` URLs) |
+| `STORAGE_BACKEND` | recommended | `local` or `vercel`; configured legacy deployments retain Blob unless explicitly changed |
+| `STG_DATA_DIR` | recommended locally | Absolute persistent app-data directory; OS-specific default when omitted |
+| `STG_APPROVED_STORAGE_ROOT` | local writes | Explicitly approved existing dedicated private directory; no automatic drive selection |
+| `STG_LOCAL_QUOTA_BYTES` | optional | Committed local-root quota, default 10 GiB |
+| `STG_MAX_FILE_BYTES` | optional | Local transport cap, default 100 MiB; existing PDF/settings limits still apply |
+| `TURSO_DATABASE_URL` | optional | Turso/libSQL connection string (`libsql://…` for Turso Cloud, `file:…` for local) used by the application |
+| `TURSO_AUTH_TOKEN` | cloud only | Turso database auth token (*not required for local `file:` URLs) |
 | `DATABASE_URL` | fallback | Alternative name for `TURSO_DATABASE_URL` |
-| `DIRECT_DATABASE_URL` | migrations | Optional direct Turso URL for `npm run db:migrate` |
+| `DIRECT_DATABASE_URL` | fallback | Optional URL used consistently by migrations and the app |
 | `INITIAL_ADMIN_EMAIL` | first setup | Bootstrap administrator email |
 | `INITIAL_ADMIN_PASSWORD` | first setup | Bootstrap administrator password, minimum 12 characters |
 | `BLOB_STORE_ID` | on Vercel | Private Blob store identifier, injected by Vercel when the store is connected to the project (OIDC authentication) |
@@ -71,6 +112,10 @@ Open `http://localhost:3000/admin/login` and sign in with the created administra
 Do not put any server secret in a `NEXT_PUBLIC_` variable. Use different databases, Blob stores, and secrets for development, preview, and production.
 
 ## Database
+
+Without an explicit database URL, local SQLite lives under `STG_DATA_DIR`.
+Existing schema/features below are retained. Volume approval/placement tables are now included by migration 003. Customer/plan tables
+are not implemented yet; see the phase status document.
 
 The migration creates these tables:
 

@@ -53,7 +53,7 @@ export async function streamStoredFile(
   if (stored.contentRange) headers.set("Content-Range", stored.contentRange);
 
   return new Response(stored.stream, {
-    status: stored.statusCode === 206 ? 206 : 200,
+    status: stored.statusCode === 416 ? 416 : stored.statusCode === 206 ? 206 : 200,
     headers,
   });
 }

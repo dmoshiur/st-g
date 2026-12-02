@@ -10,7 +10,7 @@ import { ApiError } from "@/lib/api/errors";
 import { API_SCOPES, type ApiScope } from "@/lib/security/scopes";
 import { getStorageService } from "@/lib/storage";
 import { query } from "@/lib/db/client";
-import { readBlobStoreConfig } from "@/lib/env";
+import { describeStorageConfiguration } from "@/lib/storage";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -80,11 +80,11 @@ export async function POST(request: Request) {
     });
 
     // 4. Vercel Private Blob round trip (only when the key may actually upload).
-    const blobConfig = readBlobStoreConfig();
+    const blobConfig = await describeStorageConfiguration();
     if (!canUpload) {
-      checks.push({ step: "vercel_blob", ok: false, detail: "Skipped: the key cannot upload." });
+      checks.push({ step: blobConfig.provider === "local-filesystem" ? "local_storage" : "vercel_blob", ok: false, detail: "Skipped: the key cannot upload." });
     } else if (!blobConfig.ok) {
-      checks.push({ step: "vercel_blob", ok: false, detail: blobConfig.error ?? "Blob storage is not configured." });
+      checks.push({ step: blobConfig.provider === "local-filesystem" ? "local_storage" : "vercel_blob", ok: false, detail: blobConfig.error ?? "Blob storage is not configured." });
     } else {
       const probeKey = `health/api-key-test-${crypto.randomUUID()}.pdf`;
       const probeBytes = new TextEncoder().encode("%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n");
@@ -94,7 +94,7 @@ export async function POST(request: Request) {
         const metadata = await storage.getMetadata(probeKey);
         const sizeMatches = metadata.contentLength === probeBytes.byteLength;
         checks.push({
-          step: "vercel_blob",
+          step: blobConfig.provider === "local-filesystem" ? "local_storage" : "vercel_blob",
           ok: sizeMatches,
           detail: sizeMatches
             ? `Wrote, verified and removed a ${probeBytes.byteLength}-byte probe object (auth mode: ${blobConfig.authMode}).`
@@ -102,7 +102,7 @@ export async function POST(request: Request) {
         });
       } catch (error) {
         checks.push({
-          step: "vercel_blob",
+          step: blobConfig.provider === "local-filesystem" ? "local_storage" : "vercel_blob",
           ok: false,
           detail: error instanceof ApiError ? error.message : "The private Blob store could not be reached.",
         });

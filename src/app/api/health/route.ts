@@ -3,7 +3,7 @@ import { success } from "@/lib/api/response";
 import { requireAdminRequest } from "@/lib/security/request-auth";
 import { query } from "@/lib/db/client";
 import { withTimeout } from "@/lib/db/with-timeout";
-import { getStorageService } from "@/lib/storage";
+import { getStorageService, storageProviderName } from "@/lib/storage";
 import type { StorageHealth } from "@/lib/storage/storage-service";
 import { logger } from "@/lib/logging/logger";
 import { version as appVersion } from "../../../../package.json";
@@ -23,8 +23,8 @@ async function probeDatabase(): Promise<DatabaseProbe> {
     await withTimeout(query("SELECT 1"), 8_000, "health:postgresql");
     return { connected: true, latencyMs: Date.now() - startedAt };
   } catch (error) {
-    logger.error("PostgreSQL health probe failed", { error: error instanceof Error ? error.message : "unknown" });
-    return { connected: false, latencyMs: Date.now() - startedAt, error: "PostgreSQL health probe failed." };
+    logger.error("Database health probe failed", { error: error instanceof Error ? error.message : "unknown" });
+    return { connected: false, latencyMs: Date.now() - startedAt, error: "Database health probe failed." };
   }
 }
 
@@ -72,13 +72,13 @@ export async function GET(request: Request) {
         status: operational ? "healthy" : "degraded",
       },
       database: {
-        provider: "postgresql",
+        provider: "sqlite-libsql",
         status: database.connected ? "healthy" : "degraded",
         latencyMs: database.latencyMs,
         ...(database.error ? { error: database.error } : {}),
       },
       storage: {
-        provider: "vercel-private-blob",
+        provider: storageProviderName(),
         configured: blob.configured ?? (blob.authMode === "token" || blob.authMode === "oidc"),
         status: blob.reachable ? "healthy" : "degraded",
         reachable: blob.reachable,

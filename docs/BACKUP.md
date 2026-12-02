@@ -1,4 +1,13 @@
-# Backup and recovery
+# Local backup and recovery
+
+For `STORAGE_BACKEND=local`, use the working SQLite snapshot/restore commands and
+object-root backup procedure in [SELF-HOSTED.md](SELF-HOSTED.md#backup-and-restore).
+`npm run db:backup -- <new-snapshot>` creates a verified database snapshot;
+`npm run db:restore -- <snapshot> <new-candidate>` verifies/prepares a new database
+without overwriting live data. Neither command is a complete object backup or
+an encrypted archive. Stop writes while backing up metadata and objects together.
+
+# Legacy cloud backup and recovery
 
 The system has two production data planes:
 

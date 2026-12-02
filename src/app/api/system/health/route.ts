@@ -2,7 +2,7 @@ import { apiRoute } from "@/lib/api/route";
 import { success } from "@/lib/api/response";
 import { requireAdminRequest } from "@/lib/security/request-auth";
 import { query } from "@/lib/db/client";
-import { getStorageService } from "@/lib/storage";
+import { getStorageService, storageProviderName } from "@/lib/storage";
 import { getCleanupStatus } from "@/lib/db/cleanup-lock";
 import { withTimeout } from "@/lib/db/with-timeout";
 import { logger } from "@/lib/logging/logger";
@@ -17,8 +17,8 @@ async function probeDatabase(): Promise<{ connected: boolean; latencyMs: number;
     await withTimeout(query(`SELECT 1`), 8_000, "system/health:postgresql");
     return { connected: true, latencyMs: Date.now() - startedAt };
   } catch (error) {
-    logger.error("PostgreSQL health probe failed", { error: error instanceof Error ? error.message : "unknown" });
-    return { connected: false, latencyMs: Date.now() - startedAt, error: "PostgreSQL health probe failed." };
+    logger.error("Database health probe failed", { error: error instanceof Error ? error.message : "unknown" });
+    return { connected: false, latencyMs: Date.now() - startedAt, error: "Database health probe failed." };
   }
 }
 
@@ -37,14 +37,14 @@ export async function GET(request: Request) {
       checkedAt: new Date().toISOString(),
       services: {
         application: { status: "healthy" },
-        database: { status: database.connected ? "healthy" : "degraded", provider: "postgresql", latencyMs: database.latencyMs, ...(database.error ? { error: database.error } : {}) },
+        database: { status: database.connected ? "healthy" : "degraded", provider: "sqlite-libsql", latencyMs: database.latencyMs, ...(database.error ? { error: database.error } : {}) },
         blobStorage: {
           status: blob.reachable ? "healthy" : "degraded",
           latencyMs: blob.latencyMs,
           checkedAt: blob.checkedAt,
           authMode: blob.authMode ?? null,
           configured: blob.configured ?? (blob.authMode === "token" || blob.authMode === "oidc"),
-          provider: "vercel-private-blob",
+          provider: storageProviderName(),
           storeId: blob.storeId ?? null,
           ...(blob.missingConfiguration?.length ? { missingConfiguration: blob.missingConfiguration } : {}),
           ...(blob.errorCode ? { errorCode: blob.errorCode } : {}),

@@ -39,6 +39,8 @@ const contentSecurityPolicy = [
 ].join("; ");
 
 const nextConfig: NextConfig = {
+  // Portable release builds opt in; preserve the existing cloud deployment mode.
+  ...(process.env.STG_BUILD_STANDALONE === "1" ? { output: "standalone" as const } : {}),
   reactStrictMode: true,
   poweredByHeader: false,
   // Keep the libSQL native driver outside the serverless bundle so its
